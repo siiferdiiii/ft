@@ -40,6 +40,15 @@ export async function middleware(request: NextRequest) {
           );
         },
       },
+      global: {
+        // Timeout 3 detik agar tidak memblokir middleware jika Supabase down/unreachable
+        fetch: (url: RequestInfo | URL, options?: RequestInit) => {
+          return fetch(url, {
+            ...options,
+            signal: options?.signal || AbortSignal.timeout(3000),
+          });
+        },
+      },
     }
   );
 
@@ -51,7 +60,12 @@ export async function middleware(request: NextRequest) {
   let user = null;
   if (hasAuthCookie) {
     try {
-      const { data } = await supabase.auth.getUser();
+      // Fail-safe timeout 3.5s untuk mencegah hanging 25s di Vercel middleware
+      const authPromise = supabase.auth.getUser();
+      const timeoutPromise = new Promise<{ data: { user: null }; error: Error }>((resolve) =>
+        setTimeout(() => resolve({ data: { user: null }, error: new Error("Supabase auth timeout") }), 3500)
+      );
+      const { data } = await Promise.race([authPromise, timeoutPromise]);
       user = data?.user || null;
     } catch {
       user = null;

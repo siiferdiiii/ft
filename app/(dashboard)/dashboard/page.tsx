@@ -17,7 +17,7 @@ import { SimulatorACompoundModal } from "@/components/features/SimulatorACompoun
 import { BalanceGrowthChart } from "@/components/features/BalanceGrowthChart";
 import { TransactionRow } from "@/components/features/TransactionRow";
 import { BottomNav } from "@/components/ui/BottomNav";
-import { CameraIcon, PlusIcon, ScaleIcon } from "@/components/ui/Icons";
+import { CameraIcon, PlusIcon, ScaleIcon, EyeIcon, EyeOffIcon } from "@/components/ui/Icons";
 import { TransactionType, InputSource, BalanceGrowthDto, GoalDto, DebtDto, NetWorthSummaryDto } from "@/lib/types";
 import { formatCurrency } from "@/lib/currency";
 import { AnimatedBalance } from "@/components/ui/AnimatedBalance";
@@ -67,6 +67,28 @@ export default function DashboardPage() {
   } | null>(null);
   const [balanceGrowth, setBalanceGrowth] = useState<BalanceGrowthDto | null>(null);
   const [isMounted, setIsMounted] = useState(false);
+  const [isBalanceHidden, setIsBalanceHidden] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        return localStorage.getItem("ft_hide_dashboard_balance") === "true";
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  });
+
+  const toggleHideBalance = () => {
+    setIsBalanceHidden((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("ft_hide_dashboard_balance", String(next));
+        } catch {}
+      }
+      return next;
+    });
+  };
 
   // Data Goals & Utang/Kekayaan Bersih
   const [goals, setGoals] = useState<GoalDto[]>([]);
@@ -419,12 +441,31 @@ export default function DashboardPage() {
         <div className="flex items-center justify-between gap-3">
           {/* Kolom Kiri: Label, Angka Saldo, & Perubahan vs Bulan Lalu */}
           <div className="flex-1 min-w-0">
-            <span className="text-[12px] font-medium text-text-secondary block mb-1">
-              Total Kumulasi Saldo
-            </span>
+            <div className="flex items-center gap-2 mb-1">
+              <span className="text-[12px] font-medium text-text-secondary">
+                Total Kumulasi Saldo
+              </span>
+              <button
+                type="button"
+                onClick={toggleHideBalance}
+                className="p-1 -my-1 rounded-control text-text-secondary hover:text-text hover:bg-field active:scale-95 transition-all focus:outline-none"
+                aria-label={isBalanceHidden ? "Tampilkan total saldo" : "Sembunyikan total saldo"}
+                title={isBalanceHidden ? "Tampilkan total saldo" : "Sembunyikan total saldo"}
+              >
+                {isBalanceHidden ? (
+                  <EyeOffIcon className="w-4 h-4 text-text-secondary" />
+                ) : (
+                  <EyeIcon className="w-4 h-4 text-text-secondary" />
+                )}
+              </button>
+            </div>
             <div className="text-[28px] sm:text-[32px] font-bold text-text tracking-tight leading-none mb-2">
               {isLoading ? (
                 "Memuat..."
+              ) : isBalanceHidden ? (
+                <span className="tracking-widest select-none text-[24px] sm:text-[28px] font-bold text-text">
+                  Rp ••••••••
+                </span>
               ) : (
                 <AnimatedBalance value={totalBalance} duration={700} />
               )}
@@ -441,8 +482,14 @@ export default function DashboardPage() {
                   }`}
                 >
                   <span>
-                    {balanceGrowth.monthOverMonth.isPositive ? "+" : "-"}
-                    {formatCurrency(Math.abs(balanceGrowth.monthOverMonth.difference))}
+                    {isBalanceHidden ? (
+                      balanceGrowth.monthOverMonth.isPositive ? "+Rp ••••••" : "-Rp ••••••"
+                    ) : (
+                      <>
+                        {balanceGrowth.monthOverMonth.isPositive ? "+" : "-"}
+                        {formatCurrency(Math.abs(balanceGrowth.monthOverMonth.difference))}
+                      </>
+                    )}
                   </span>
                   <span className="text-[10px] font-semibold px-1.5 py-0.5 bg-field rounded-control leading-none">
                     {balanceGrowth.monthOverMonth.isPositive ? "Surplus" : "Minus"}
@@ -461,7 +508,7 @@ export default function DashboardPage() {
 
           {/* Kolom Kanan: Kotak Chart Kecil (Persis Sesuai Sketsa di Foto) */}
           {isMounted && balanceGrowth && balanceGrowth.history.length > 0 && (
-            <div className="w-[108px] h-[74px] flex-shrink-0 p-1.5 bg-field/50 rounded-control border border-border/60 flex items-center justify-center overflow-hidden">
+            <div className={`w-[108px] h-[74px] flex-shrink-0 p-1.5 bg-field/50 rounded-control border border-border/60 flex items-center justify-center overflow-hidden transition-all duration-200 ${isBalanceHidden ? "filter blur-[4px] opacity-40 select-none pointer-events-none" : ""}`}>
               <BalanceGrowthChart
                 history={balanceGrowth.history}
                 isPositive={balanceGrowth.monthOverMonth.isPositive}
@@ -487,6 +534,7 @@ export default function DashboardPage() {
               wallet={wallet}
               isActive={wallet.id === activeWalletId}
               onSelect={(w) => setActiveWalletId(w.id)}
+              hideBalance={isBalanceHidden}
             />
           ))}
           {wallets.length === 0 && !isLoading && (

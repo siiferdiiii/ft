@@ -21,5 +21,13 @@ export async function createClient() {
         }
       },
     },
+    global: {
+      fetch: (url: RequestInfo | URL, options?: RequestInit) => {
+        return fetch(url, {
+          ...options,
+          signal: options?.signal || AbortSignal.timeout(5000),
+        });
+      },
+    },
   });
 }

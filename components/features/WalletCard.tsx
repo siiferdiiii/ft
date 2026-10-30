@@ -9,12 +9,14 @@ interface WalletCardProps {
   wallet: WalletDto;
   isActive: boolean;
   onSelect: (wallet: WalletDto) => void;
+  hideBalance?: boolean;
 }
 
 export const WalletCard: React.FC<WalletCardProps> = ({
   wallet,
   isActive,
   onSelect,
+  hideBalance = false,
 }) => {
   return (
     <div
@@ -60,11 +62,17 @@ export const WalletCard: React.FC<WalletCardProps> = ({
       </div>
 
       <div className="text-[15px] font-bold text-text">
-        <AnimatedBalance
-          value={wallet.balance}
-          duration={1000}
-          storageKey={`ft_wallet_balance_${wallet.id}`}
-        />
+        {hideBalance ? (
+          <span className="tracking-widest font-semibold text-[14px] select-none text-text">
+            Rp ••••••
+          </span>
+        ) : (
+          <AnimatedBalance
+            value={wallet.balance}
+            duration={1000}
+            storageKey={`ft_wallet_balance_${wallet.id}`}
+          />
+        )}
       </div>
     </div>
   );
