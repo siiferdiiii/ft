@@ -20,39 +20,71 @@ export function SwipeDeleteRow({ children, onDelete, isDeleting }: SwipeDeleteRo
 
   const startXRef = useRef(0);
   const currentXRef = useRef(0);
+  const offsetXRef = useRef(0);
   const isDraggingRef = useRef(false);
 
   const DELETE_THRESHOLD = 80; // px to reveal delete button
 
-  const handleTouchStart = useCallback((e: React.TouchEvent) => {
-    startXRef.current = e.touches[0].clientX;
-    currentXRef.current = offsetX;
-    isDraggingRef.current = true;
-  }, [offsetX]);
-
-  const handleTouchMove = useCallback((e: React.TouchEvent) => {
-    if (!isDraggingRef.current) return;
-    const diff = e.touches[0].clientX - startXRef.current;
-    const newOffset = Math.min(0, Math.max(-DELETE_THRESHOLD, currentXRef.current + diff));
-    setOffsetX(newOffset);
+  const updateOffset = useCallback((next: number) => {
+    offsetXRef.current = next;
+    setOffsetX(next);
   }, []);
 
-  const handleTouchEnd = useCallback(() => {
+  const startDrag = useCallback((clientX: number) => {
+    startXRef.current = clientX;
+    currentXRef.current = offsetXRef.current;
+    isDraggingRef.current = true;
+  }, []);
+
+  const moveDrag = useCallback((clientX: number) => {
+    if (!isDraggingRef.current) return;
+    const diff = clientX - startXRef.current;
+    const newOffset = Math.min(0, Math.max(-DELETE_THRESHOLD, currentXRef.current + diff));
+    updateOffset(newOffset);
+  }, [updateOffset]);
+
+  const endDrag = useCallback(() => {
+    if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
-    if (offsetX < -DELETE_THRESHOLD / 2) {
-      setOffsetX(-DELETE_THRESHOLD);
+    if (offsetXRef.current < -DELETE_THRESHOLD / 2) {
+      updateOffset(-DELETE_THRESHOLD);
       setIsOpen(true);
     } else {
-      setOffsetX(0);
+      updateOffset(0);
       setIsOpen(false);
     }
-  }, [offsetX]);
+  }, [updateOffset]);
+
+  const handleTouchStart = useCallback((e: React.TouchEvent) => {
+    startDrag(e.touches[0].clientX);
+  }, [startDrag]);
+
+  const handleTouchMove = useCallback((e: React.TouchEvent) => {
+    moveDrag(e.touches[0].clientX);
+  }, [moveDrag]);
+
+  const handleTouchEnd = useCallback(() => {
+    endDrag();
+  }, [endDrag]);
+
+  const handleMouseDown = useCallback((e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    startDrag(e.clientX);
+  }, [startDrag]);
+
+  const handleMouseMove = useCallback((e: React.MouseEvent) => {
+    moveDrag(e.clientX);
+  }, [moveDrag]);
+
+  const handleMouseUp = useCallback(() => {
+    endDrag();
+  }, [endDrag]);
 
   const handleClose = useCallback(() => {
-    setOffsetX(0);
+    updateOffset(0);
     setIsOpen(false);
     setShowConfirm(false);
-  }, []);
+  }, [updateOffset]);
 
   const handleDeleteClick = useCallback(() => {
     setShowConfirm(true);
@@ -64,7 +96,7 @@ export function SwipeDeleteRow({ children, onDelete, isDeleting }: SwipeDeleteRo
   }, [onDelete]);
 
   return (
-    <div className="relative overflow-hidden">
+    <div className="relative overflow-hidden select-none">
       {/* Delete button behind the row */}
       <div className="absolute right-0 top-0 bottom-0 flex items-stretch z-0">
         {!showConfirm ? (
@@ -112,7 +144,7 @@ export function SwipeDeleteRow({ children, onDelete, isDeleting }: SwipeDeleteRo
       {/* Swipeable content */}
       <div
         ref={containerRef}
-        className="relative z-10 bg-surface transition-transform"
+        className="relative z-10 bg-surface transition-transform cursor-grab active:cursor-grabbing"
         style={{
           transform: `translateX(${showConfirm ? -132 : offsetX}px)`,
           transition: isDraggingRef.current ? "none" : "transform 0.25s ease-out",
@@ -120,6 +152,10 @@ export function SwipeDeleteRow({ children, onDelete, isDeleting }: SwipeDeleteRo
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
       >
         {/* Tap to close when open */}
         {(isOpen || showConfirm) && (

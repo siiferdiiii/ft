@@ -10,7 +10,7 @@ import { useAppData } from "@/lib/context/AppDataContext";
 import { BudgetInterviewModal } from "@/components/features/BudgetInterviewModal";
 import { BudgetInterviewBanner } from "@/components/features/BudgetInterviewBanner";
 import { CategoryBudgetEditModal } from "@/components/features/CategoryBudgetEditModal";
-import { getBudgetStatusBadgeClass } from "@/lib/budgetStatus";
+import { calculateBudgetStatus, getBudgetStatusBadgeClass } from "@/lib/budgetStatus";
 
 export default function BudgetPage() {
   const {
@@ -61,11 +61,21 @@ export default function BudgetPage() {
   const handleOpenEdit = (category: CategoryDto) => setSelectedCategory(category);
 
   const handleSaveBudget = async (categoryId: string, numericLimit: number | null): Promise<boolean> => {
-    // Mutasi instan di memori (0ms!)
+    // Mutasi instan di memori (0ms!) + hitung ulang status warna budget
     mutateCategories((prev) =>
-      prev.map((c) =>
-        c.id === categoryId ? { ...c, budgetLimit: numericLimit } : c
-      )
+      prev.map((c) => {
+        if (c.id !== categoryId) return c;
+        const { remainingPercent, statusColor } = calculateBudgetStatus(
+          numericLimit,
+          c.currentExpense || 0
+        );
+        return {
+          ...c,
+          budgetLimit: numericLimit,
+          remainingPercent: numericLimit ? remainingPercent : null,
+          statusColor,
+        };
+      })
     );
 
     try {

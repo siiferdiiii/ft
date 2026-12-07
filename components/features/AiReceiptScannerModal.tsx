@@ -37,6 +37,7 @@ interface AiReceiptScannerModalProps {
   categories: Array<{ id: string; name: string; type: string }>;
   ocrQuota: number;
   onSaved: (newBalance: number, remainingQuota: number) => void;
+  onQuotaUpdated?: (remainingQuota: number) => void;
   userCode?: string | null;
 }
 
@@ -47,6 +48,7 @@ export const AiReceiptScannerModal: React.FC<AiReceiptScannerModalProps> = ({
   categories,
   ocrQuota,
   onSaved,
+  onQuotaUpdated,
   userCode,
 }) => {
   const [phase, setPhase] = useState<"upload" | "review" | "saving">("upload");
@@ -108,6 +110,9 @@ export const AiReceiptScannerModal: React.FC<AiReceiptScannerModalProps> = ({
 
       const data: MultiReceiptResult = json.data;
       setResult(data);
+      if (typeof data.remainingQuota === "number") {
+        onQuotaUpdated?.(data.remainingQuota);
+      }
       setMerchant(data.merchant || "");
       setTxDate(
         new Date(data.transactionDate).toISOString().split("T")[0] ||
@@ -191,12 +196,11 @@ export const AiReceiptScannerModal: React.FC<AiReceiptScannerModalProps> = ({
   };
 
   const updateItemAmount = (idx: number, amount: string) => {
-    const parsed = parseInt(amount.replace(/[^0-9]/g, ""), 10);
-    if (!isNaN(parsed)) {
-      setItems((prev) =>
-        prev.map((item, i) => (i === idx ? { ...item, amount: parsed } : item))
-      );
-    }
+    const clean = amount.replace(/[^0-9]/g, "");
+    const parsed = clean ? parseInt(clean, 10) : 0;
+    setItems((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, amount: isNaN(parsed) ? 0 : parsed } : item))
+    );
   };
 
   const removeItem = (idx: number) => {

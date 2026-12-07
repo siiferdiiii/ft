@@ -142,18 +142,34 @@ export function parseVoiceInput(transcript: string): ParsedVoiceResult {
   const normalized = rawInput.toLowerCase();
 
   // 1. Tentukan tipe transaksi dan hint kategori dari kamus pemasukan
+  // Prioritaskan kata kerja pengeluaran eksplisit agar frasa seperti "beli bunga" atau "tiket masuk" tidak salah diklasifikasikan sebagai pemasukan
   let type: "INCOME" | "EXPENSE" = "EXPENSE";
   let categoryHint: string | undefined = undefined;
 
-  for (const [catKey, keywords] of Object.entries(INCOME_DICTIONARY)) {
-    for (const keyword of keywords) {
-      if (new RegExp(`\\b${keyword}\\b`, "i").test(normalized)) {
-        type = "INCOME";
-        categoryHint = catKey;
-        break;
+  const hasExplicitExpenseIndicator =
+    /\b(beli|bayar|belanja|ongkos|tiket|jajan|makan|minum|sewa|tagihan|top\s*up|cicilan|servis|service)\b/i.test(
+      normalized
+    );
+  const hasStrongIncomeIndicator =
+    /\b(gaji|gajian|upah|honor|thr|bonus|insentif|dividen|pemasukan|omset|omzet|cashback|pesangon)\b/i.test(
+      normalized
+    );
+
+  if (!hasExplicitExpenseIndicator || hasStrongIncomeIndicator) {
+    for (const [catKey, keywords] of Object.entries(INCOME_DICTIONARY)) {
+      for (const keyword of keywords) {
+        if (new RegExp(`\\b${keyword}\\b`, "i").test(normalized)) {
+          // Jika ada kata pengeluaran eksplisit ("bayar gaji"), tetap EXPENSE kecuali tidak ada kata bayar/beli
+          if (hasExplicitExpenseIndicator && /\b(beli|bayar|belanja)\b/i.test(normalized)) {
+            continue;
+          }
+          type = "INCOME";
+          categoryHint = catKey;
+          break;
+        }
       }
+      if (type === "INCOME") break;
     }
-    if (type === "INCOME") break;
   }
 
   let extractedAmount: number | null = null;

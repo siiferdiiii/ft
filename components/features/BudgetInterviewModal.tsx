@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/Button";
 import { formatCurrency, formatCurrencyInput, parseCurrencyInput } from "@/lib/currency";
+import { parseVoiceInput } from "@/lib/parseVoiceAmount";
 import { CategoryDto } from "@/lib/types";
 import { QuotaPaywallModal } from "@/components/features/QuotaPaywallModal";
 
@@ -56,22 +57,7 @@ interface BudgetInterviewModalProps {
 }
 
 // ─── Helper: konsumsi kuota AI budget via server ─────────────────────────────
-async function consumeAiBudgetQuota(): Promise<{ remaining: number } | { error: string }> {
-  try {
-    const res = await fetch("/api/user/consume-quota", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ type: "aiBudget" }),
-    });
-    const json = await res.json();
-    if (!res.ok || json.error) {
-      return { error: json.error?.message || "Gagal mengonsumsi kuota" };
-    }
-    return { remaining: json.data.aiBudgetQuota };
-  } catch {
-    return { error: "Gangguan koneksi" };
-  }
-}
+// (Kuota kini dipotong atomik di dalam /api/ai/budget-interview/apply)
 
 // Gunakan SpeechSynthesis browser untuk TTS output AI
 function speakText(text: string): void {
@@ -317,7 +303,15 @@ export const BudgetInterviewModal: React.FC<BudgetInterviewModalProps> = ({
     rec.lang = "id-ID";
     rec.onstart = () => { setIsListening(true); setTranscript(""); };
     rec.onresult = (e) => setTranscript(e.results[0][0].transcript);
-    rec.onerror = () => { setIsListening(false); setHasMic(false); };
+    rec.onerror = (e) => {
+      setIsListening(false);
+      if (e.error === "not-allowed" || e.error === "service-not-allowed" || e.error === "audio-capture") {
+        setHasMic(false);
+        setErrorMsg("Akses mikrofon tidak tersedia. Kamu tetap bisa mengetik jawaban di bawah.");
+      } else if (e.error === "no-speech") {
+        setErrorMsg("Tidak ada suara terdeteksi. Coba ketuk mic lagi atau ketik jawaban.");
+      }
+    };
     rec.onend = () => setIsListening(false);
     recognitionRef.current = rec;
   }, []);
@@ -336,7 +330,7 @@ export const BudgetInterviewModal: React.FC<BudgetInterviewModalProps> = ({
 
   // ── Kirim pesan ke AI ────────────────────────────────────────────────────────
 
-  const sendToAI = useCallback(async (updatedMessages: ChatMessage[]) => {
+  const sendToAI = useCallback(async (updatedMessages: ChatMessage[], explicitIncomeHint?: number) => {
     setIsAiLoading(true);
     setErrorMsg(null);
     try {
@@ -345,7 +339,7 @@ export const BudgetInterviewModal: React.FC<BudgetInterviewModalProps> = ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           messages: updatedMessages,
-          monthlyIncomeHint: incomeHint,
+          monthlyIncomeHint: explicitIncomeHint ?? incomeHint,
         }),
       });
 
@@ -406,13 +400,24 @@ export const BudgetInterviewModal: React.FC<BudgetInterviewModalProps> = ({
       return;
     }
 
-    const userMsg: ChatMessage = { role: "user", content: text.trim() };
+    const trimmed = text.trim();
+    let nextIncomeHint = incomeHint;
+    // Pada jawaban pertama user (pertanyaan penghasilan), ekstrak nominal income jika ada
+    if (nextIncomeHint === undefined && messages.filter((m) => m.role === "user").length === 0) {
+      const parsedIncome = parseVoiceInput(trimmed);
+      if (parsedIncome.amount && parsedIncome.amount > 0) {
+        nextIncomeHint = parsedIncome.amount;
+        setIncomeHint(parsedIncome.amount);
+      }
+    }
+
+    const userMsg: ChatMessage = { role: "user", content: trimmed };
     const updated = [...messages, userMsg];
     setMessages(updated);
     setTextInput("");
     turnCountRef.current += 1;
-    sendToAI(updated);
-  }, [messages, isAiLoading, sendToAI]);
+    sendToAI(updated, nextIncomeHint);
+  }, [messages, isAiLoading, sendToAI, incomeHint]);
 
   // ── Mulai interview (Langkah 0 → 1) ─────────────────────────────────────────
 
@@ -467,10 +472,9 @@ export const BudgetInterviewModal: React.FC<BudgetInterviewModalProps> = ({
         return;
       }
 
-      // Konsumsi kuota AI budget setelah berhasil simpan
-      const quotaResult = await consumeAiBudgetQuota();
-      if ("remaining" in quotaResult && onQuotaConsumed) {
-        onQuotaConsumed(quotaResult.remaining);
+      // Kuota sudah dipotong atomik di dalam /api/ai/budget-interview/apply
+      if (typeof json.data?.remainingQuota === "number" && onQuotaConsumed) {
+        onQuotaConsumed(json.data.remainingQuota);
       }
 
       setPhase("DONE");

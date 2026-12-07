@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
 import { WalletDto, CategoryDto, TransactionDto, TransactionType, InputSource } from "@/lib/types";
+import { calculateBudgetStatus } from "@/lib/budgetStatus";
 
 interface AppDataContextType {
   wallets: WalletDto[];
@@ -270,7 +271,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const nextCategories = prevCategories.map((c) => {
       if (c.id === txData.categoryId && txData.type === "EXPENSE") {
-        return { ...c, currentExpense: (c.currentExpense || 0) + txData.amount };
+        const nextExpense = (c.currentExpense || 0) + txData.amount;
+        const { remainingPercent, statusColor } = calculateBudgetStatus(c.budgetLimit, nextExpense);
+        return {
+          ...c,
+          currentExpense: nextExpense,
+          remainingPercent: c.budgetLimit ? remainingPercent : null,
+          statusColor,
+        };
       }
       return c;
     });
@@ -282,8 +290,6 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
     saveToStorage(STORAGE_KEYS.TRANSACTIONS, nextTransactions);
     saveToStorage(STORAGE_KEYS.WALLETS, nextWallets);
     saveToStorage(STORAGE_KEYS.CATEGORIES, nextCategories);
-
-    notifySync();
 
     // 2. Kirim ke server di background
     try {
@@ -305,13 +311,16 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { success: false, error: json.error?.message || "Gagal menyimpan transaksi" };
       }
 
-      // Gantikan ID sementara dengan data riil dari database
+      // Gantikan ID sementara dengan data riil dari database dan simpan ke localStorage
       if (json.data) {
-        setRecentTransactions((curr) =>
-          curr.map((t) => (t.id === tempId ? json.data : t))
-        );
+        setRecentTransactions((curr) => {
+          const synced = curr.map((t) => (t.id === tempId ? json.data : t));
+          saveToStorage(STORAGE_KEYS.TRANSACTIONS, synced);
+          return synced;
+        });
       }
 
+      notifySync();
       return { success: true };
     } catch {
       // Rollback jika terjadi offline error

@@ -144,6 +144,12 @@ export const TransactionConfirmModal: React.FC<TransactionConfirmModalProps> = (
       return;
     }
 
+    const toSafeIsoDate = (dateStr: string): string => {
+      if (!dateStr) return new Date().toISOString();
+      const parsed = new Date(dateStr);
+      return isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
+    };
+
     const payload = {
       walletId: effectiveWalletId,
       categoryId: categoryId || null,
@@ -153,7 +159,7 @@ export const TransactionConfirmModal: React.FC<TransactionConfirmModalProps> = (
       source: initialData?.source || "MANUAL",
       rawInput: initialData?.rawInput || null,
       receiptImageUrl: initialData?.receiptImageUrl || null,
-      transactionDate: new Date(transactionDate).toISOString(),
+      transactionDate: toSafeIsoDate(transactionDate),
     };
 
     await executeSave(payload);
@@ -201,7 +207,13 @@ export const TransactionConfirmModal: React.FC<TransactionConfirmModalProps> = (
               <label className="block text-[12px] font-medium text-text-secondary mb-1.5">
                 Arah Transaksi
               </label>
-              <SegmentedControl value={type} onChange={setType} />
+              <SegmentedControl
+                value={type}
+                onChange={(newType) => {
+                  setType(newType);
+                  setCategoryId(null);
+                }}
+              />
             </div>
           )}
 
@@ -346,7 +358,10 @@ export const TransactionConfirmModal: React.FC<TransactionConfirmModalProps> = (
                     source: initialData?.source || "MANUAL",
                     rawInput: initialData?.rawInput || null,
                     receiptImageUrl: initialData?.receiptImageUrl || null,
-                    transactionDate: new Date(transactionDate).toISOString(),
+                    transactionDate:
+                      transactionDate && !isNaN(new Date(transactionDate).getTime())
+                        ? new Date(transactionDate).toISOString()
+                        : new Date().toISOString(),
                   });
                 }}
                 className="w-full py-3 bg-primary text-white text-[14px] font-bold rounded-control hover:opacity-90 active:scale-[0.98] transition-all"

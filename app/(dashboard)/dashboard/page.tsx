@@ -650,6 +650,10 @@ export default function DashboardPage() {
         categories={categories}
         ocrQuota={ocrQuota}
         userCode={userCode}
+        onQuotaUpdated={(remainingQuota) => {
+          setOcrQuota(remainingQuota);
+          try { localStorage.setItem("ft_cache_ocr_quota", String(remainingQuota)); } catch {}
+        }}
         onSaved={(_newBalance, remainingQuota) => {
           setOcrQuota(remainingQuota);
           // Update cache agar nilai terbaru tampil instan di kunjungan berikutnya
