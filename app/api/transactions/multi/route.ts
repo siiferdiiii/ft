@@ -56,13 +56,32 @@ export async function POST(req: NextRequest) {
 
     const { walletId, merchant, note, receiptImageUrl, transactionDate, items } = parsed.data;
 
-    // Verifikasi dompet milik pengguna
-    const wallet = await prisma.wallet.findFirst({
-      where: { id: walletId, userId: user.id },
-    });
+    // Verifikasi dompet & seluruh kategori item milik pengguna secara paralel
+    const categoryIds = Array.from(
+      new Set(items.map((item) => item.categoryId).filter((id): id is string => Boolean(id)))
+    );
+
+    const [wallet, ownedCategories] = await Promise.all([
+      prisma.wallet.findFirst({
+        where: { id: walletId, userId: user.id },
+      }),
+      categoryIds.length > 0
+        ? prisma.category.findMany({
+            where: { id: { in: categoryIds }, userId: user.id },
+            select: { id: true },
+          })
+        : Promise.resolve([]),
+    ]);
 
     if (!wallet) {
       return apiError("NOT_FOUND", "Dompet tidak ditemukan atau bukan milik Anda", 404);
+    }
+
+    if (categoryIds.length > 0) {
+      const ownedSet = new Set(ownedCategories.map((c) => c.id));
+      if (categoryIds.some((id) => !ownedSet.has(id))) {
+        return apiError("FORBIDDEN", "Kategori tidak ditemukan atau bukan milik Anda", 403);
+      }
     }
 
     // Hitung total pengeluaran dari seluruh item

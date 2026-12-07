@@ -1,7 +1,27 @@
 import { NextRequest } from "next/server";
+import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { apiSuccess, apiError } from "@/lib/apiResponse";
+
+const updateProfileSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Nama tidak boleh kosong")
+      .max(50, "Nama maksimal 50 karakter")
+      .optional(),
+    perpetualFundPercent: z
+      .number({ invalid_type_error: "Persentase harus berupa angka" })
+      .int("Persentase harus berupa bilangan bulat")
+      .min(1, "Persentase minimal 1%")
+      .max(50, "Persentase maksimal 50%")
+      .optional(),
+  })
+  .refine((d) => d.name !== undefined || d.perpetualFundPercent !== undefined, {
+    message: "Minimal satu field profil harus diubah",
+  });
 
 export async function GET() {
   try {
@@ -54,13 +74,22 @@ export async function PATCH(req: NextRequest) {
     if (!currentUser) return apiError("UNAUTHORIZED", "Silakan login terlebih dahulu", 401);
 
     const body = await req.json();
-    const { name, perpetualFundPercent } = body;
+    const parsed = updateProfileSchema.safeParse(body);
+    if (!parsed.success) {
+      return apiError(
+        "VALIDATION_ERROR",
+        parsed.error.errors[0]?.message || "Input profil tidak valid",
+        400
+      );
+    }
+
+    const { name, perpetualFundPercent } = parsed.data;
 
     const updated = await prisma.user.update({
       where: { id: currentUser.id },
       data: {
-        ...(name !== undefined ? { name: String(name).trim() } : {}),
-        ...(typeof perpetualFundPercent === "number" ? { perpetualFundPercent } : {}),
+        ...(name !== undefined ? { name } : {}),
+        ...(perpetualFundPercent !== undefined ? { perpetualFundPercent } : {}),
       },
     });
 

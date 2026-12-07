@@ -103,7 +103,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       }),
       prisma.user.findUnique({
         where: { id: user.id },
-        select: { perpetualFundPercent: true, monthlyIncome: true },
+        select: { perpetualFundPercent: true, monthlyIncome: true, aiBudgetQuota: true },
       }),
       prisma.goal.findMany({
         where: { userId: user.id, isArchived: false },
@@ -113,6 +113,14 @@ export async function POST(req: NextRequest): Promise<Response> {
 
     if (!userData) {
       return apiError("NOT_FOUND", "Data user tidak ditemukan", 404);
+    }
+
+    if (messages.length > 0 && (userData.aiBudgetQuota ?? 0) <= 0) {
+      return apiError(
+        "QUOTA_EXCEEDED",
+        "Kuota Susun Budget AI Anda telah habis. Silakan isi kuota di halaman Profil untuk melanjutkan.",
+        403
+      );
     }
 
     const perpetualPercent = userData.perpetualFundPercent ?? 10;

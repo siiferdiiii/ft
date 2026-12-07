@@ -14,15 +14,25 @@ import { PRODUCT_PACKAGES } from "@/lib/constants/products";
  */
 export async function POST(req: NextRequest) {
   try {
-    // 1. Verifikasi secret jika dikonfigurasi di environment variable
+    // 1. Verifikasi secret wajib di production (dan jika diset di non-production)
     const expectedSecret = process.env.LYNK_ID_WEBHOOK_SECRET;
-    if (expectedSecret) {
-      const headerSecret =
-        req.headers.get("x-lynkid-secret") ||
-        req.headers.get("x-webhook-secret") ||
-        req.headers.get("authorization");
+    if (!expectedSecret && process.env.NODE_ENV === "production") {
+      console.error("[Lynk.id Webhook] LYNK_ID_WEBHOOK_SECRET belum dikonfigurasi di production");
+      return NextResponse.json(
+        { error: { code: "CONFIG_ERROR", message: "Webhook secret belum dikonfigurasi" } },
+        { status: 503 }
+      );
+    }
 
-      if (headerSecret !== expectedSecret && !headerSecret?.includes(expectedSecret)) {
+    if (expectedSecret) {
+      const rawAuth = req.headers.get("authorization");
+      const bearerToken = rawAuth?.startsWith("Bearer ") ? rawAuth.slice(7).trim() : rawAuth?.trim();
+      const headerSecret =
+        req.headers.get("x-lynkid-secret")?.trim() ||
+        req.headers.get("x-webhook-secret")?.trim() ||
+        bearerToken;
+
+      if (headerSecret !== expectedSecret) {
         return NextResponse.json(
           { error: { code: "UNAUTHORIZED", message: "Webhook secret tidak valid" } },
           { status: 401 }
@@ -32,15 +42,22 @@ export async function POST(req: NextRequest) {
 
     const payload = await req.json();
 
-    // 2. Ambil ID order/transaksi unik dari Lynk.id
-    const orderId =
+    // 2. Ambil ID order/transaksi unik dari Lynk.id (wajib ada untuk idempotensi)
+    const rawOrderId =
       payload.order_id ||
       payload.id ||
       payload.transaction_id ||
       payload.invoice_number ||
       payload.data?.id ||
-      payload.data?.order_id ||
-      `lynkid-${Date.now()}`;
+      payload.data?.order_id;
+
+    if (!rawOrderId) {
+      return NextResponse.json(
+        { error: { code: "BAD_REQUEST", message: "Order ID tidak ditemukan di payload webhook" } },
+        { status: 400 }
+      );
+    }
+    const orderId = String(rawOrderId);
 
     // Lynk.id status check (hanya proses transaksi yang berhasil/paid/settled)
     const status = String(
@@ -162,15 +179,27 @@ export async function POST(req: NextRequest) {
     );
 
     // Cocokkan dengan katalog produk
-    let matchedPackage = PRODUCT_PACKAGES.find((pkg) =>
-      productNameRaw.includes(pkg.id) ||
-      productNameRaw.includes(pkg.name.toLowerCase()) ||
-      (amountPaid > 0 && Math.abs(pkg.price - amountPaid) < 1000)
+    const matchedPackage = PRODUCT_PACKAGES.find(
+      (pkg) =>
+        productNameRaw.includes(pkg.id) ||
+        productNameRaw.includes(pkg.name.toLowerCase()) ||
+        (amountPaid > 0 && Math.abs(pkg.price - amountPaid) < 1000)
     );
 
-    // Fallback ke paket aktif pertama jika tidak cocok spesifik
     if (!matchedPackage) {
-      matchedPackage = PRODUCT_PACKAGES.find((p) => !p.comingSoon) || PRODUCT_PACKAGES[0];
+      console.warn(`[Lynk.id Webhook] Paket tidak dikenali untuk order ${orderId}:`, {
+        productNameRaw,
+        amountPaid,
+      });
+      return NextResponse.json(
+        {
+          error: {
+            code: "UNKNOWN_PRODUCT",
+            message: "Produk atau nominal pembayaran tidak cocok dengan katalog paket kuota.",
+          },
+        },
+        { status: 400 }
+      );
     }
 
     const ocrQuotaToAdd = matchedPackage.ocrQuota;

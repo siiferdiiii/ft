@@ -28,22 +28,13 @@ export async function POST(req: NextRequest) {
 
     const field = type === "ocr" ? "ocrQuota" : "aiBudgetQuota";
 
-    // Baca kuota saat ini
-    const user = await prisma.user.findUnique({
-      where: { id: currentUser.id },
-      select: { ocrQuota: true, aiBudgetQuota: true },
+    // Dekrementasi atomik (compare-and-swap) — mencegah race condition kuota minus
+    const decrResult = await prisma.user.updateMany({
+      where: { id: currentUser.id, [field]: { gt: 0 } },
+      data: { [field]: { decrement: 1 } },
     });
 
-    if (!user) {
-      return NextResponse.json(
-        { error: { message: "Pengguna tidak ditemukan" } },
-        { status: 404 }
-      );
-    }
-
-    const currentQuota = user[field];
-
-    if (currentQuota <= 0) {
+    if (decrResult.count === 0) {
       return NextResponse.json(
         {
           error: {
@@ -58,12 +49,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Dekrementasi atomik
-    const updated = await prisma.user.update({
+    const updated = await prisma.user.findUnique({
       where: { id: currentUser.id },
-      data: { [field]: { decrement: 1 } },
       select: { ocrQuota: true, aiBudgetQuota: true },
     });
+
+    if (!updated) {
+      return NextResponse.json(
+        { error: { message: "Pengguna tidak ditemukan" } },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json({
       data: {

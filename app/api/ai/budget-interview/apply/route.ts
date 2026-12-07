@@ -1,4 +1,4 @@
-﻿import { NextRequest } from "next/server";
+import { NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { applyBudgetSchema } from "@/lib/validators";
@@ -42,8 +42,17 @@ export async function POST(req: NextRequest): Promise<Response> {
       );
     }
 
-    // Semua update dalam satu transaksi database untuk konsistensi
-    await prisma.$transaction(async (tx) => {
+    // Semua update + pemotongan kuota atomik dalam satu transaksi database
+    const remainingQuota = await prisma.$transaction(async (tx) => {
+      const decrResult = await tx.user.updateMany({
+        where: { id: user.id, aiBudgetQuota: { gt: 0 } },
+        data: { aiBudgetQuota: { decrement: 1 } },
+      });
+
+      if (decrResult.count === 0) {
+        throw new Error("QUOTA_EXCEEDED");
+      }
+
       // Update budgetLimit per kategori
       for (const budget of budgets) {
         await tx.category.update({
@@ -53,20 +62,31 @@ export async function POST(req: NextRequest): Promise<Response> {
       }
 
       // Update User: perpetualFundPercent (jika berubah) + monthlyIncome
-      await tx.user.update({
+      const updatedUser = await tx.user.update({
         where: { id: user.id },
         data: {
           ...(perpetualFundPercent !== undefined && { perpetualFundPercent }),
           ...(monthlyIncome !== undefined && { monthlyIncome }),
         },
+        select: { aiBudgetQuota: true },
       });
+
+      return updatedUser.aiBudgetQuota;
     });
 
     return apiSuccess({
       message: "Budget berhasil disimpan",
       updatedCategories: categoryIds.length,
+      remainingQuota,
     });
   } catch (error) {
+    if (error instanceof Error && error.message === "QUOTA_EXCEEDED") {
+      return apiError(
+        "QUOTA_EXCEEDED",
+        "Kuota Susun Budget AI Anda telah habis. Silakan isi kuota di halaman Profil untuk melanjutkan.",
+        403
+      );
+    }
     console.error("POST /api/ai/budget-interview/apply error:", error);
     return apiError("INTERNAL_ERROR", "Terjadi kesalahan saat menyimpan budget. Silakan coba lagi.", 500);
   }

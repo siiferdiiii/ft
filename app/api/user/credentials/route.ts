@@ -42,33 +42,49 @@ export async function PATCH(req: NextRequest) {
     }
 
     // 2. Update Supabase Auth langsung menggunakan Admin Service Role (Bypass OTP & Email Confirmation)
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const isSupabaseConfigured =
+      Boolean(supabaseUrl) &&
+      !supabaseUrl?.includes("example.supabase.co") &&
+      Boolean(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) &&
+      !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.includes("dummy");
+
     const admin = getSupabaseAdmin();
-    if (admin) {
-      try {
-        const updateAuthPayload: {
-          email?: string;
-          password?: string;
-          email_confirm?: boolean;
-        } = {};
-
-        if (email) {
-          updateAuthPayload.email = email;
-          updateAuthPayload.email_confirm = true; // Langsung dikonfirmasi tanpa OTP
-        }
-        if (password) {
-          updateAuthPayload.password = password; // Langsung diset tanpa perlu sandi lama
-        }
-
-        const { error: adminError } = await admin.auth.admin.updateUserById(
-          user.id,
-          updateAuthPayload
+    if (isSupabaseConfigured) {
+      if (!admin) {
+        return apiError(
+          "CONFIG_ERROR",
+          "Layanan pembaruan kredensial belum dikonfigurasi di server.",
+          503
         );
+      }
 
-        if (adminError) {
-          console.warn("Supabase admin credential update warning:", adminError);
-        }
-      } catch (err) {
-        console.warn("Supabase admin credentials exception:", err);
+      const updateAuthPayload: {
+        email?: string;
+        password?: string;
+        email_confirm?: boolean;
+      } = {};
+
+      if (email) {
+        updateAuthPayload.email = email;
+        updateAuthPayload.email_confirm = true; // Langsung dikonfirmasi tanpa OTP
+      }
+      if (password) {
+        updateAuthPayload.password = password; // Langsung diset tanpa perlu sandi lama
+      }
+
+      const { error: adminError } = await admin.auth.admin.updateUserById(
+        user.id,
+        updateAuthPayload
+      );
+
+      if (adminError) {
+        console.error("Supabase admin credential update error:", adminError);
+        return apiError(
+          "AUTH_UPDATE_FAILED",
+          adminError.message || "Gagal memperbarui email/kata sandi di sistem autentikasi.",
+          400
+        );
       }
     }
 
