@@ -14,17 +14,49 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Jika sudah pernah login, langsung masuk ke dashboard
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const isSupabaseConfigured =
+    Boolean(supabaseUrl) &&
+    !supabaseUrl?.includes("example.supabase.co") &&
+    Boolean(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) &&
+    !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.includes("dummy");
+
+  // Jika sudah punya sesi aktif yang valid, langsung masuk ke dashboard
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      if (
-        localStorage.getItem("ft_logged_in") === "true" ||
-        document.cookie.includes("ft_logged_in=true")
-      ) {
-        router.replace("/dashboard");
+    let active = true;
+    const checkSession = async () => {
+      if (typeof window === "undefined") return;
+
+      if (!isSupabaseConfigured) {
+        if (
+          localStorage.getItem("ft_logged_in") === "true" ||
+          document.cookie.includes("ft_logged_in=true")
+        ) {
+          router.replace("/dashboard");
+        }
+        return;
       }
-    }
-  }, [router]);
+
+      try {
+        const supabase = createClient();
+        const { data } = await supabase.auth.getUser();
+        if (!active) return;
+        if (data?.user) {
+          router.replace("/dashboard");
+        } else {
+          // Bersihkan flag basi agar tidak terjadi redirect loop dengan middleware
+          localStorage.removeItem("ft_logged_in");
+          document.cookie = "ft_logged_in=; path=/; max-age=0; SameSite=Lax";
+        }
+      } catch {
+        // Abaikan jika gagal cek sesi
+      }
+    };
+    checkSession();
+    return () => {
+      active = false;
+    };
+  }, [router, isSupabaseConfigured]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,16 +91,20 @@ export default function LoginPage() {
 
       if (error) {
         if (
-          error.status === 0 ||
-          error.message?.toLowerCase().includes("fetch failed")
+          !isSupabaseConfigured &&
+          (error.status === 0 || error.message?.toLowerCase().includes("fetch failed"))
         ) {
-          // Supabase belum terkonfigurasi/offline, izinkan masuk mode demo/lokal
+          // Mode demo/offline lokal tanpa Supabase
           markLoggedIn();
           router.push("/dashboard");
           router.refresh();
           return;
         }
-        setErrorMessage("Email atau password tidak sesuai");
+        if (error.status === 0 || error.message?.toLowerCase().includes("fetch failed")) {
+          setErrorMessage("Tidak dapat terhubung ke server autentikasi. Periksa koneksi internet Anda.");
+        } else {
+          setErrorMessage("Email atau password tidak sesuai");
+        }
         setIsLoading(false);
         return;
       }
@@ -77,9 +113,12 @@ export default function LoginPage() {
       router.push("/dashboard");
       router.refresh();
     } catch {
-      // Fallback untuk mode development lokal
-      markLoggedIn();
-      router.push("/dashboard");
+      if (!isSupabaseConfigured) {
+        markLoggedIn();
+        router.push("/dashboard");
+      } else {
+        setErrorMessage("Terjadi gangguan jaringan saat masuk. Silakan coba lagi.");
+      }
     } finally {
       setIsLoading(false);
     }
@@ -127,9 +166,9 @@ export default function LoginPage() {
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimal 8 karakter"
+              placeholder="Masukkan kata sandi"
               required
-              minLength={8}
+              minLength={6}
               className="w-full bg-field text-text text-[14px] font-medium px-4 py-3 rounded-control border-none focus:ring-2 focus:ring-primary focus:outline-none"
             />
           </div>

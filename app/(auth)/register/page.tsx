@@ -15,17 +15,48 @@ export default function RegisterPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Jika user sudah pernah mendaftar / sudah login, langsung lempar ke dashboard
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const isSupabaseConfigured =
+    Boolean(supabaseUrl) &&
+    !supabaseUrl?.includes("example.supabase.co") &&
+    Boolean(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) &&
+    !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.includes("dummy");
+
+  // Jika user sudah punya sesi aktif yang valid, langsung lempar ke dashboard
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      if (
-        localStorage.getItem("ft_logged_in") === "true" ||
-        document.cookie.includes("ft_logged_in=true")
-      ) {
-        router.replace("/dashboard");
+    let active = true;
+    const checkSession = async () => {
+      if (typeof window === "undefined") return;
+
+      if (!isSupabaseConfigured) {
+        if (
+          localStorage.getItem("ft_logged_in") === "true" ||
+          document.cookie.includes("ft_logged_in=true")
+        ) {
+          router.replace("/dashboard");
+        }
+        return;
       }
-    }
-  }, [router]);
+
+      try {
+        const supabase = createClient();
+        const { data } = await supabase.auth.getUser();
+        if (!active) return;
+        if (data?.user) {
+          router.replace("/dashboard");
+        } else {
+          localStorage.removeItem("ft_logged_in");
+          document.cookie = "ft_logged_in=; path=/; max-age=0; SameSite=Lax";
+        }
+      } catch {
+        // Abaikan jika gagal cek sesi
+      }
+    };
+    checkSession();
+    return () => {
+      active = false;
+    };
+  }, [router, isSupabaseConfigured]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,8 +67,8 @@ export default function RegisterPage() {
       return;
     }
 
-    if (password.length < 6) {
-      setErrorMessage("Password minimal 6 karakter");
+    if (password.length < 8) {
+      setErrorMessage("Password minimal 8 karakter");
       return;
     }
 
@@ -61,21 +92,26 @@ export default function RegisterPage() {
         return;
       }
 
-      // 2. Simpan status login permanen agar tidak kembali ke /register saat reload / buka PWA
-      if (typeof window !== "undefined") {
-        localStorage.setItem("ft_logged_in", "true");
-        document.cookie = "ft_logged_in=true; path=/; max-age=31536000; SameSite=Lax";
-      }
-
-      // 3. Auto login di client tanpa konfirmasi email (PRD §3)
-      try {
+      // 2. Auto login di client tanpa konfirmasi email (PRD §3)
+      if (isSupabaseConfigured) {
         const supabase = createClient();
-        await supabase.auth.signInWithPassword({
+        const { error: signInError } = await supabase.auth.signInWithPassword({
           email: email.trim().toLowerCase(),
           password,
         });
-      } catch {
-        // Abaikan jika Supabase client offline
+        if (signInError) {
+          setErrorMessage("Pendaftaran berhasil, silakan masuk melalui halaman Login.");
+          setIsLoading(false);
+          router.push("/login");
+          return;
+        }
+      }
+
+      // 3. Simpan status login setelah sesi terverifikasi
+      if (typeof window !== "undefined") {
+        localStorage.setItem("ft_logged_in", "true");
+        const isSecure = window.location.protocol === "https:";
+        document.cookie = `ft_logged_in=true; path=/; max-age=31536000; SameSite=Lax${isSecure ? "; Secure" : ""}`;
       }
 
       router.push("/dashboard");

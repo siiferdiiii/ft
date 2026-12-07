@@ -28,6 +28,8 @@ export default function RiwayatPage() {
 
   // Data state: 0ms instant display from cached recentTransactions
   const [transactions, setTransactions] = useState<TransactionDto[]>(() => recentTransactions || []);
+  const transactionsCountRef = useRef<number>(recentTransactions?.length || 0);
+  transactionsCountRef.current = transactions.length;
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(() => (recentTransactions?.length || 0) === 0);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -52,12 +54,12 @@ export default function RiwayatPage() {
   const fetchTransactions = useCallback(async (append = false) => {
     if (append) {
       setIsLoadingMore(true);
-    } else if (transactions.length === 0) {
+    } else if (transactionsCountRef.current === 0) {
       setIsLoading(true);
     }
     try {
       const params = new URLSearchParams();
-      const offset = append ? transactions.length : 0;
+      const offset = append ? transactionsCountRef.current : 0;
       params.set("limit", String(PAGE_SIZE));
       params.set("offset", String(offset));
       if (search) params.set("search", search);
@@ -83,7 +85,7 @@ export default function RiwayatPage() {
       setIsLoading(false);
       setIsLoadingMore(false);
     }
-  }, [search, filterWalletId, filterCategoryId, filterType, dateFrom, dateTo, transactions.length]);
+  }, [search, filterWalletId, filterCategoryId, filterType, dateFrom, dateTo]);
 
   const handleDeleteTransaction = useCallback(async (txId: string) => {
     setDeletingId(txId);

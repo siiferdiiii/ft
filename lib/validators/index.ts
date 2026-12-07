@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const authSchema = z.object({
   email: z.string().email("Format email tidak valid").trim().toLowerCase(),
-  password: z.string().min(6, "Password minimal 6 karakter"),
+  password: z.string().min(8, "Password minimal 8 karakter"),
   name: z.string().max(50).optional().nullable().or(z.literal("")),
 });
 
@@ -135,13 +135,21 @@ export const applyBudgetSchema = z.object({
     .optional(),
 });
 
+const optionalValidDateString = z
+  .string()
+  .refine((val) => !isNaN(new Date(val).getTime()), {
+    message: "Format tanggal tidak valid",
+  })
+  .nullable()
+  .optional();
+
 export const goalSchema = z.object({
   name: z.string().min(1, "Nama tujuan tabungan wajib diisi").max(50, "Nama maksimal 50 karakter").trim(),
   targetAmount: z
     .number({ invalid_type_error: "Target nominal harus berupa angka" })
     .positive("Target nominal harus lebih dari 0")
     .max(100_000_000_000, "Nominal melebihi batas wajar"),
-  targetDate: z.string().nullable().optional(),
+  targetDate: optionalValidDateString,
   allocationPercent: z
     .number({ invalid_type_error: "Persentase harus berupa angka" })
     .int("Harus berupa bilangan bulat")
@@ -153,7 +161,7 @@ export const goalSchema = z.object({
 export const updateGoalSchema = z.object({
   name: z.string().min(1).max(50).trim().optional(),
   targetAmount: z.number().positive().max(100_000_000_000).optional(),
-  targetDate: z.string().nullable().optional(),
+  targetDate: optionalValidDateString,
   allocationPercent: z.number().int().min(1).max(50).optional(),
   isCompleted: z.boolean().optional(),
   isArchived: z.boolean().optional(),
@@ -213,7 +221,7 @@ export const updateDebtSchema = z.object({
 export const updateCredentialsSchema = z
   .object({
     email: z.string().email("Format email baru tidak valid").trim().toLowerCase().optional().or(z.literal("")),
-    password: z.string().min(6, "Password minimal 6 karakter").optional().or(z.literal("")),
+    password: z.string().min(8, "Password minimal 8 karakter").optional().or(z.literal("")),
   })
   .refine((data) => Boolean(data.email || data.password), {
     message: "Masukkan email baru atau kata sandi baru untuk disimpan",
@@ -230,7 +238,12 @@ export const multiTransactionSchema = z.object({
   merchant: z.string().max(80).nullable().optional(),
   note: z.string().max(200).nullable().optional(),
   receiptImageUrl: z.string().nullable().optional(),
-  transactionDate: z.string().optional(),
+  transactionDate: z
+    .string()
+    .refine((val) => !isNaN(new Date(val).getTime()), {
+      message: "Format tanggal transaksi tidak valid",
+    })
+    .optional(),
   items: z.array(multiTransactionItemSchema).min(1, "Minimal ada 1 transaksi item"),
 });
 

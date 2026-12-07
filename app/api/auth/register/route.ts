@@ -96,7 +96,11 @@ export async function POST(req: NextRequest) {
             error.name === "AuthRetryableFetchError" ||
             error.message?.toLowerCase().includes("fetch failed")
           ) {
-            console.warn("Supabase fetch failed (network unreachable), proceeding with database fallback:", error.message);
+            return apiError(
+              "AUTH_UNAVAILABLE",
+              "Server autentikasi tidak dapat dijangkau. Silakan coba sesaat lagi.",
+              503
+            );
           } else if (
             error.message?.toLowerCase().includes("already registered") ||
             error.message?.toLowerCase().includes("already exists") ||
@@ -129,7 +133,11 @@ export async function POST(req: NextRequest) {
             error.message?.toLowerCase().includes("over_email_send_rate_limit") ||
             error.status === 429
           ) {
-            console.warn("Supabase email rate limit reached, falling back to direct database sync");
+            return apiError(
+              "TOO_MANY_REQUESTS",
+              "Batas pendaftaran sementara tercapai. Silakan coba kembali beberapa menit lagi.",
+              429
+            );
           } else {
             console.error("Supabase signUp error:", error);
             return apiError("AUTH_ERROR", error.message, 400);
@@ -153,8 +161,19 @@ export async function POST(req: NextRequest) {
           });
         }
       } catch (supabaseErr) {
-        console.warn("Supabase auth offline / fetch error, fallback to database:", supabaseErr);
+        console.error("Supabase auth fetch error during register:", supabaseErr);
+        return apiError(
+          "AUTH_UNAVAILABLE",
+          "Gagal menghubungi layanan autentikasi. Silakan coba lagi.",
+          503
+        );
       }
+
+      return apiError(
+        "AUTH_ERROR",
+        "Pendaftaran tidak dapat diselesaikan saat ini. Silakan coba lagi.",
+        400
+      );
     }
 
     // 3. Fallback database registration jika Supabase tidak aktif / fetch failed / rate limit

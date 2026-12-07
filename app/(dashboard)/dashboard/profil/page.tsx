@@ -6,6 +6,7 @@ import { BottomNav } from "@/components/ui/BottomNav";
 import { formatCurrency } from "@/lib/currency";
 import { UserProfileDto } from "@/lib/types";
 import { PRODUCT_PACKAGES, ProductPackage } from "@/lib/constants/products";
+import { createClient } from "@/lib/supabase/client";
 
 export default function ProfilPage() {
   const router = useRouter();
@@ -89,7 +90,27 @@ export default function ProfilPage() {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } catch { /* ignore */ }
-    router.push("/login");
+    try {
+      const supabase = createClient();
+      await supabase.auth.signOut();
+    } catch { /* ignore */ }
+
+    if (typeof window !== "undefined") {
+      try {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith("ft_")) {
+            keysToRemove.push(k);
+          }
+        }
+        keysToRemove.forEach((k) => localStorage.removeItem(k));
+      } catch { /* ignore */ }
+      document.cookie = "ft_logged_in=; path=/; max-age=0; SameSite=Lax";
+    }
+
+    router.replace("/login");
+    router.refresh();
   };
 
   const tierLabel = profile?.tier === "PRO" ? "PRO" : "Gratis";
@@ -414,7 +435,7 @@ export default function ProfilPage() {
                     type="password"
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Kata sandi baru (min. 6 karakter)"
+                    placeholder="Kata sandi baru (min. 8 karakter)"
                     className="w-full bg-field text-text text-[13px] px-3 py-2.5 rounded-control border-none focus:ring-2 focus:ring-primary focus:outline-none placeholder:text-text-secondary/60"
                   />
                 </div>
