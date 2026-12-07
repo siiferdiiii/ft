@@ -21,14 +21,24 @@ const createMockPrisma = () => {
           ) || null
         );
       },
-      async findFirst({ where }: { where?: { id?: string; email?: string } }) {
+      async findFirst({
+        where,
+      }: {
+        where?: { id?: string; email?: string; userCode?: string; OR?: Array<{ id?: string; email?: string }> };
+      }) {
         if (!where) return mockDb.users[0] || null;
         return (
-          mockDb.users.find(
-            (u) =>
-              (where.id && u.id === where.id) ||
-              (where.email && u.email === where.email)
-          ) || null
+          mockDb.users.find((u) => {
+            if (where.OR && where.OR.length > 0) {
+              return where.OR.some(
+                (cond) => (cond.id && u.id === cond.id) || (cond.email && u.email === cond.email)
+              );
+            }
+            if (where.id && u.id !== where.id) return false;
+            if (where.email && u.email !== where.email) return false;
+            if (where.userCode && u.userCode !== where.userCode) return false;
+            return true;
+          }) || null
         );
       },
       async create({
@@ -101,6 +111,37 @@ const createMockPrisma = () => {
         }
         return user;
       },
+      async updateMany({
+        where,
+        data,
+      }: {
+        where: { id?: string; ocrQuota?: { gt?: number }; aiBudgetQuota?: { gt?: number } };
+        data: {
+          ocrQuota?: number | { increment?: number; decrement?: number };
+          aiBudgetQuota?: number | { increment?: number; decrement?: number };
+        };
+      }) {
+        const targets = mockDb.users.filter((u) => {
+          if (where.id && u.id !== where.id) return false;
+          if (where.ocrQuota?.gt !== undefined && !(u.ocrQuota > where.ocrQuota.gt)) return false;
+          if (where.aiBudgetQuota?.gt !== undefined && !(u.aiBudgetQuota > where.aiBudgetQuota.gt)) return false;
+          return true;
+        });
+
+        for (const user of targets) {
+          if (data.ocrQuota !== undefined) {
+            if (typeof data.ocrQuota === "number") user.ocrQuota = data.ocrQuota;
+            else if (data.ocrQuota.increment) user.ocrQuota += data.ocrQuota.increment;
+            else if (data.ocrQuota.decrement) user.ocrQuota = Math.max(0, user.ocrQuota - data.ocrQuota.decrement);
+          }
+          if (data.aiBudgetQuota !== undefined) {
+            if (typeof data.aiBudgetQuota === "number") user.aiBudgetQuota = data.aiBudgetQuota;
+            else if (data.aiBudgetQuota.increment) user.aiBudgetQuota += data.aiBudgetQuota.increment;
+            else if (data.aiBudgetQuota.decrement) user.aiBudgetQuota = Math.max(0, user.aiBudgetQuota - data.aiBudgetQuota.decrement);
+          }
+        }
+        return { count: targets.length };
+      },
     },
 
     wallet: {
@@ -131,11 +172,13 @@ const createMockPrisma = () => {
       async findFirst({
         where,
         orderBy,
+        include,
       }: {
         where: { id?: string; userId?: string; isArchived?: boolean; isPerpetualFund?: boolean; goal?: null | object };
         orderBy?: { createdAt?: "asc" | "desc" };
+        include?: { _count?: { select?: { transactions?: boolean; transfersFrom?: boolean; transfersTo?: boolean } } };
       }) {
-        let list = mockDb.wallets.filter((w) => {
+        const list = mockDb.wallets.filter((w) => {
           if (where.id && w.id !== where.id) return false;
           if (where.userId && w.userId !== where.userId) return false;
           if (where.isArchived !== undefined && w.isArchived !== where.isArchived) return false;
@@ -151,7 +194,19 @@ const createMockPrisma = () => {
         } else if (orderBy?.createdAt === "asc") {
           list.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
         }
-        return list[0] || null;
+        const found = list[0] || null;
+        if (!found) return null;
+        if (include?._count) {
+          return {
+            ...found,
+            _count: {
+              transactions: mockDb.transactions.filter((t) => t.walletId === found.id).length,
+              transfersFrom: mockDb.transfers.filter((tr) => tr.fromWalletId === found.id).length,
+              transfersTo: mockDb.transfers.filter((tr) => tr.toWalletId === found.id).length,
+            },
+          };
+        }
+        return found;
       },
       async create({
         data,
@@ -309,18 +364,20 @@ const createMockPrisma = () => {
         take,
       }: {
         where: {
-          userId: string;
+          userId?: string;
           walletId?: string;
           categoryId?: string;
+          groupId?: string;
           type?: "INCOME" | "EXPENSE";
           transactionDate?: { gte?: Date; lte?: Date };
         };
         take?: number;
       }) {
         let list = mockDb.transactions.filter((t) => {
-          if (t.userId !== where.userId) return false;
+          if (where.userId && t.userId !== where.userId) return false;
           if (where.walletId && t.walletId !== where.walletId) return false;
           if (where.categoryId && t.categoryId !== where.categoryId) return false;
+          if (where.groupId && t.groupId !== where.groupId) return false;
           if (where.type && t.type !== where.type) return false;
           if (where.transactionDate?.gte && t.transactionDate < where.transactionDate.gte)
             return false;
@@ -921,6 +978,14 @@ const createMockPrisma = () => {
         };
         mockDb.transactionGroups.push(newGroup);
         return newGroup;
+      },
+      async update({ where, data }: { where: { id: string }; data: { totalAmount?: number } }) {
+        const grp = mockDb.transactionGroups.find((item) => item.id === where.id);
+        if (!grp) throw new Error("TransactionGroup not found");
+        if (data.totalAmount !== undefined) {
+          grp.totalAmount = typeof data.totalAmount === "number" ? data.totalAmount : Number(data.totalAmount);
+        }
+        return grp;
       },
       async delete({ where }: { where: { id: string } }) {
         const idx = mockDb.transactionGroups.findIndex((item) => item.id === where.id);

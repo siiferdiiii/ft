@@ -60,8 +60,10 @@ export async function GET(req: NextRequest) {
     if (!user) return apiError("UNAUTHORIZED", "Silakan login terlebih dahulu", 401);
 
     const { searchParams } = new URL(req.url);
-    const limit = parseInt(searchParams.get("limit") || "50", 10);
-    const offset = parseInt(searchParams.get("offset") || "0", 10);
+    const rawLimit = parseInt(searchParams.get("limit") || "50", 10);
+    const rawOffset = parseInt(searchParams.get("offset") || "0", 10);
+    const limit = Math.max(1, Math.min(Number.isFinite(rawLimit) ? rawLimit : 50, 200));
+    const offset = Math.max(0, Number.isFinite(rawOffset) ? rawOffset : 0);
     const walletId = searchParams.get("walletId");
     const categoryId = searchParams.get("categoryId");
     const type = searchParams.get("type");
@@ -89,9 +91,18 @@ export async function GET(req: NextRequest) {
     // Filter rentang tanggal
     if (dateFrom || dateTo) {
       whereClause.transactionDate = {};
-      if (dateFrom) (whereClause.transactionDate as Record<string, Date>).gte = new Date(dateFrom);
+      if (dateFrom) {
+        const startDate = new Date(dateFrom);
+        if (isNaN(startDate.getTime())) {
+          return apiError("VALIDATION_ERROR", "Format dateFrom tidak valid", 400);
+        }
+        (whereClause.transactionDate as Record<string, Date>).gte = startDate;
+      }
       if (dateTo) {
         const endDate = new Date(dateTo);
+        if (isNaN(endDate.getTime())) {
+          return apiError("VALIDATION_ERROR", "Format dateTo tidak valid", 400);
+        }
         endDate.setHours(23, 59, 59, 999);
         (whereClause.transactionDate as Record<string, Date>).lte = endDate;
       }
@@ -117,7 +128,7 @@ export async function GET(req: NextRequest) {
         group: { select: { id: true, merchant: true, totalAmount: true } },
       },
       orderBy: [{ transactionDate: "desc" }, { createdAt: "desc" }],
-      take: Math.min(limit, 200),
+      take: limit,
       skip: offset,
     });
 

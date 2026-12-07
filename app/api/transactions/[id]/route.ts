@@ -32,6 +32,7 @@ export async function PATCH(
         amount: true,
         walletId: true,
         categoryId: true,
+        groupId: true,
         note: true,
         transactionDate: true,
       },
@@ -111,6 +112,22 @@ export async function PATCH(
             : existing.transactionDate,
         },
       });
+
+      // Sinkronkan totalAmount grup jika item ini bagian dari TransactionGroup
+      if (existing.groupId) {
+        const remainingItems = await tx.transaction.findMany({
+          where: { groupId: existing.groupId },
+          select: { amount: true, type: true },
+        });
+        const newGroupTotal = remainingItems.reduce(
+          (sum, item) => sum + (item.type === "EXPENSE" ? Number(item.amount) : -Number(item.amount)),
+          0
+        );
+        await tx.transactionGroup.update({
+          where: { id: existing.groupId },
+          data: { totalAmount: Math.max(0, newGroupTotal) },
+        });
+      }
     });
 
     return apiSuccess({ message: "Transaksi berhasil diperbarui" });
@@ -136,6 +153,7 @@ export async function DELETE(
         type: true,
         amount: true,
         walletId: true,
+        groupId: true,
       },
     });
 
@@ -156,6 +174,26 @@ export async function DELETE(
       await tx.transaction.delete({
         where: { id },
       });
+
+      // Sinkronkan atau hapus TransactionGroup agar DELETE grup tidak double-refund
+      if (existing.groupId) {
+        const remainingItems = await tx.transaction.findMany({
+          where: { groupId: existing.groupId },
+          select: { amount: true, type: true },
+        });
+        if (remainingItems.length === 0) {
+          await tx.transactionGroup.delete({ where: { id: existing.groupId } });
+        } else {
+          const newGroupTotal = remainingItems.reduce(
+            (sum, item) => sum + (item.type === "EXPENSE" ? Number(item.amount) : -Number(item.amount)),
+            0
+          );
+          await tx.transactionGroup.update({
+            where: { id: existing.groupId },
+            data: { totalAmount: Math.max(0, newGroupTotal) },
+          });
+        }
+      }
     });
 
     return apiSuccess({ message: "Transaksi berhasil dihapus" });

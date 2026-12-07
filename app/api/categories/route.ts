@@ -12,9 +12,18 @@ export async function GET() {
     if (!user) return apiError("UNAUTHORIZED", "Silakan login terlebih dahulu", 401);
 
     const now = new Date();
-    // Default rentang awal bulan ini sampai akhir bulan ini
+    // Rentang bulan berjalan
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+
+    // Rentang minggu berjalan (Senin 00:00 - Minggu 23:59) untuk kategori WEEKLY
+    const dayOfWeek = now.getDay(); // 0=Minggu, 1=Senin...
+    const diffToMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    const startOfWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - diffToMonday, 0, 0, 0, 0);
+    const endOfWeek = new Date(startOfWeek.getFullYear(), startOfWeek.getMonth(), startOfWeek.getDate() + 6, 23, 59, 59, 999);
+
+    const queryStart = startOfWeek < startOfMonth ? startOfWeek : startOfMonth;
+    const queryEnd = endOfWeek > endOfMonth ? endOfWeek : endOfMonth;
 
     const categories = await prisma.category.findMany({
       where: { userId: user.id },
@@ -22,13 +31,14 @@ export async function GET() {
         transactions: {
           where: {
             transactionDate: {
-              gte: startOfMonth,
-              lte: endOfMonth,
+              gte: queryStart,
+              lte: queryEnd,
             },
             type: "EXPENSE",
           },
           select: {
             amount: true,
+            transactionDate: true,
           },
         },
       },
@@ -37,10 +47,15 @@ export async function GET() {
 
     const result: CategoryDto[] = categories.map((cat) => {
       const budgetLimitNum = cat.budgetLimit ? Number(cat.budgetLimit) : null;
-      const currentExpense = cat.transactions.reduce(
-        (sum, t) => sum + Number(t.amount),
-        0
-      );
+      const periodStart = cat.budgetPeriod === "WEEKLY" ? startOfWeek : startOfMonth;
+      const periodEnd = cat.budgetPeriod === "WEEKLY" ? endOfWeek : endOfMonth;
+
+      const currentExpense = cat.transactions
+        .filter((t) => {
+          const dt = t.transactionDate instanceof Date ? t.transactionDate : new Date(t.transactionDate);
+          return dt >= periodStart && dt <= periodEnd;
+        })
+        .reduce((sum, t) => sum + Number(t.amount), 0);
 
       const { remainingPercent, statusColor } = calculateBudgetStatus(
         budgetLimitNum,

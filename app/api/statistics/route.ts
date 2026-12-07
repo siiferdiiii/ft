@@ -22,10 +22,19 @@ export async function GET(req: NextRequest) {
     if (!user) return apiError("UNAUTHORIZED", "Silakan login terlebih dahulu", 401);
 
     const { searchParams } = new URL(req.url);
-    const period = searchParams.get("period") || "monthly"; // "weekly" | "monthly"
-    const monthOffset = parseInt(searchParams.get("monthOffset") || "0", 10);
+    const period = searchParams.get("period") === "weekly" ? "weekly" : "monthly";
+    const rawOffset = parseInt(searchParams.get("monthOffset") || "0", 10);
+    const monthOffset = Number.isFinite(rawOffset) ? Math.max(-120, Math.min(0, rawOffset)) : 0;
 
     const now = new Date();
+    // Helper format YYYY-MM-DD lokal agar tidak tergeser oleh konversi UTC (WIB UTC+7)
+    const formatLocalDateKey = (dt: Date): string => {
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, "0");
+      const d = String(dt.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    };
+
     // Hitung bulan target berdasarkan offset (0 = bulan ini, -1 = bulan lalu, dst.)
     const targetDate = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
     const targetYear = targetDate.getFullYear();
@@ -57,8 +66,13 @@ export async function GET(req: NextRequest) {
     const queryStartDate = startDate < startOfMonth ? startDate : startOfMonth;
     const queryEndDate = endDate > endOfMonth ? endDate : endOfMonth;
 
-    // Ambil transaksi, utang, dompet, dan aset secara paralel dalam satu waktu
-    const tenWeeksAgo = new Date(Date.now() - 70 * 24 * 60 * 60 * 1000);
+    // Referensi akhir minggu ke-8 & batas awal query historis (mencakup dari 8 minggu sebelum refEnd hingga sekarang)
+    const WEEKS_COUNT = 8;
+    const refEnd =
+      monthOffset === 0
+        ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999)
+        : new Date(targetYear, targetMonth + 1, 0, 23, 59, 59, 999);
+    const earliestWeekStart = new Date(refEnd.getTime() - WEEKS_COUNT * 7 * 24 * 60 * 60 * 1000);
 
     const [
       allPeriodTransactions,
@@ -122,7 +136,7 @@ export async function GET(req: NextRequest) {
         where: {
           userId: user.id,
           transactionDate: {
-            gte: tenWeeksAgo,
+            gte: earliestWeekStart,
           },
         },
         select: {
@@ -210,9 +224,8 @@ export async function GET(req: NextRequest) {
 
     const dayActivityMap = new Map<string, { count: number; totalAmount: number }>();
     for (const t of monthTransactions) {
-      const dateKey = (t.transactionDate instanceof Date ? t.transactionDate : new Date(t.transactionDate))
-        .toISOString()
-        .slice(0, 10);
+      const dt = t.transactionDate instanceof Date ? t.transactionDate : new Date(t.transactionDate);
+      const dateKey = formatLocalDateKey(dt);
       const curr = dayActivityMap.get(dateKey) || { count: 0, totalAmount: 0 };
       curr.count += 1;
       curr.totalAmount += Number(t.amount);
@@ -224,7 +237,7 @@ export async function GET(req: NextRequest) {
 
     for (let day = 1; day <= totalDays; day++) {
       const d = new Date(targetYear, targetMonth, day);
-      const dateStr = d.toISOString().slice(0, 10);
+      const dateStr = formatLocalDateKey(d);
       const activity = dayActivityMap.get(dateStr) || { count: 0, totalAmount: 0 };
 
       let intensity: 0 | 1 | 2 | 3 | 4 = 0;
@@ -243,15 +256,24 @@ export async function GET(req: NextRequest) {
     }
 
     // 3. Kalkulasi Free Cash Flow (Bulanan) per PRD_ASET_UTANG §2.5
+    // Selalu gunakan arus kas bulan target agar konsisten dengan totalMonthlyDebtPayments
+    let monthTotalIncome = 0;
+    let monthTotalExpense = 0;
+    for (const t of monthTransactions) {
+      const amt = Number(t.amount);
+      if (t.type === "INCOME") monthTotalIncome += amt;
+      else monthTotalExpense += amt;
+    }
+
     const totalMonthlyDebtPayments = activeDebts.reduce(
       (sum, d) => sum + (d.monthlyPayment !== null ? Number(d.monthlyPayment) : 0),
       0
     );
 
     const freeCashFlow = {
-      amount: totalIncome - totalExpense - totalMonthlyDebtPayments,
-      totalIncome,
-      totalExpense,
+      amount: monthTotalIncome - monthTotalExpense - totalMonthlyDebtPayments,
+      totalIncome: monthTotalIncome,
+      totalExpense: monthTotalExpense,
       totalMonthlyDebtPayments,
     };
 
@@ -339,18 +361,11 @@ export async function GET(req: NextRequest) {
     };
 
     // 6. Rekonstruksi Riwayat Mingguan Net Worth & Total Aset (8 Minggu Terakhir)
-    const WEEKS_COUNT = 8;
     const weeklyPoints: StatisticsDto["weeklyNetWorthGrowth"] extends infer T
       ? T extends { history: (infer P)[] }
         ? P[]
         : never
       : never = [];
-
-    // Referensi akhir minggu ke-8
-    const refEnd =
-      monthOffset === 0
-        ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999)
-        : new Date(targetYear, targetMonth + 1, 0, 23, 59, 59, 999);
 
     for (let i = WEEKS_COUNT - 1; i >= 0; i--) {
       const weekIndex = WEEKS_COUNT - i;
@@ -358,8 +373,8 @@ export async function GET(req: NextRequest) {
       const weekEndTime = new Date(refEnd.getTime() - i * 7 * 24 * 60 * 60 * 1000);
       const weekStartTime = new Date(weekEndTime.getTime() - 7 * 24 * 60 * 60 * 1000 + 1);
 
-      const startDateStr = weekStartTime.toISOString().slice(0, 10);
-      const endDateStr = weekEndTime.toISOString().slice(0, 10);
+      const startDateStr = formatLocalDateKey(weekStartTime);
+      const endDateStr = formatLocalDateKey(weekEndTime);
 
       const startLabel = weekStartTime.toLocaleDateString("id-ID", {
         day: "numeric",
@@ -393,19 +408,13 @@ export async function GET(req: NextRequest) {
       const assetsAtWeek = assets.filter(
         (a) => new Date(a.createdAt) <= weekEndTime
       );
-      const assetsValueAtWeek =
-        assetsAtWeek.length > 0
-          ? assetsAtWeek.reduce((sum, a) => sum + Number(a.value), 0)
-          : currentAssetsValue;
+      const assetsValueAtWeek = assetsAtWeek.reduce((sum, a) => sum + Number(a.value), 0);
 
       // Utang aktif pada akhir minggu
       const debtsAtWeek = allDebts.filter(
         (d) => !d.isPaidOff && new Date(d.createdAt) <= weekEndTime
       );
-      const debtsValueAtWeek =
-        debtsAtWeek.length > 0
-          ? debtsAtWeek.reduce((sum, d) => sum + Number(d.remainingBalance), 0)
-          : currentTotalDebts;
+      const debtsValueAtWeek = debtsAtWeek.reduce((sum, d) => sum + Number(d.remainingBalance), 0);
 
       const totalAssetsAtWeek = walletsBalanceAtWeek + assetsValueAtWeek;
       const netWorthAtWeek = totalAssetsAtWeek - debtsValueAtWeek;

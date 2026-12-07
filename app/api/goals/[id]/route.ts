@@ -58,18 +58,22 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
     if (parsed.data.isCompleted !== undefined) updateData.isCompleted = parsed.data.isCompleted;
     if (parsed.data.isArchived !== undefined) updateData.isArchived = parsed.data.isArchived;
 
-    const updated = await prisma.goal.update({
-      where: { id },
-      data: updateData,
-    });
-
-    // Perbarui nama dompet jika nama goal diubah
-    if (parsed.data.name && existingGoal.walletId) {
-      await prisma.wallet.update({
-        where: { id: existingGoal.walletId },
-        data: { name: `Goal: ${parsed.data.name}` },
+    const updated = await prisma.$transaction(async (tx) => {
+      const goal = await tx.goal.update({
+        where: { id },
+        data: updateData,
       });
-    }
+
+      // Perbarui nama dompet jika nama goal diubah secara atomik
+      if (parsed.data.name && existingGoal.walletId) {
+        await tx.wallet.update({
+          where: { id: existingGoal.walletId },
+          data: { name: `Goal: ${parsed.data.name}` },
+        });
+      }
+
+      return goal;
+    });
 
     const dto: GoalDto = {
       id: updated.id,
@@ -116,36 +120,49 @@ export async function DELETE(req: NextRequest, { params }: RouteParams) {
     // saldo otomatis ditransfer balik ke dompet utama/pertama user.
     await prisma.$transaction(async (tx) => {
       if (balance > 0) {
-        const primaryWallet = await tx.wallet.findFirst({
-          where: {
-            userId: user.id,
-            isArchived: false,
-            goal: null, // dompet non-goal
-          },
-          orderBy: { createdAt: "asc" },
+        // Prioritaskan dompet reguler (non-Dana Abadi, non-goal)
+        const primaryWallet =
+          (await tx.wallet.findFirst({
+            where: {
+              userId: user.id,
+              isArchived: false,
+              isPerpetualFund: false,
+              goal: null,
+            },
+            orderBy: { createdAt: "asc" },
+          })) ??
+          (await tx.wallet.findFirst({
+            where: {
+              userId: user.id,
+              isArchived: false,
+              goal: null,
+            },
+            orderBy: { createdAt: "asc" },
+          }));
+
+        if (!primaryWallet) {
+          throw new Error("NO_TARGET_WALLET");
+        }
+
+        await tx.wallet.update({
+          where: { id: existingGoal.walletId },
+          data: { balance: { decrement: balance } },
         });
 
-        if (primaryWallet) {
-          await tx.wallet.update({
-            where: { id: existingGoal.walletId },
-            data: { balance: { decrement: balance } },
-          });
+        await tx.wallet.update({
+          where: { id: primaryWallet.id },
+          data: { balance: { increment: balance } },
+        });
 
-          await tx.wallet.update({
-            where: { id: primaryWallet.id },
-            data: { balance: { increment: balance } },
-          });
-
-          await tx.transfer.create({
-            data: {
-              userId: user.id,
-              fromWalletId: existingGoal.walletId,
-              toWalletId: primaryWallet.id,
-              amount: balance,
-              note: `Pengembalian sisa tabungan dari goal "${existingGoal.name}" yang diarsipkan`,
-            },
-          });
-        }
+        await tx.transfer.create({
+          data: {
+            userId: user.id,
+            fromWalletId: existingGoal.walletId,
+            toWalletId: primaryWallet.id,
+            amount: balance,
+            note: `Pengembalian sisa tabungan dari goal "${existingGoal.name}" yang diarsipkan`,
+          },
+        });
       }
 
       await tx.goal.update({
@@ -164,6 +181,13 @@ export async function DELETE(req: NextRequest, { params }: RouteParams) {
       returnedBalance: balance,
     });
   } catch (error) {
+    if (error instanceof Error && error.message === "NO_TARGET_WALLET") {
+      return apiError(
+        "NO_TARGET_WALLET",
+        "Buat atau aktifkan minimal satu dompet terlebih dahulu untuk menampung pengembalian sisa saldo goal.",
+        400
+      );
+    }
     console.error("DELETE /api/goals/[id] error:", error);
     return apiError("INTERNAL_ERROR", "Gagal mengarsipkan goal", 500);
   }

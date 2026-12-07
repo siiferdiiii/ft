@@ -10,8 +10,10 @@ export async function GET(req: NextRequest) {
     if (!user) return apiError("UNAUTHORIZED", "Silakan login terlebih dahulu", 401);
 
     const { searchParams } = new URL(req.url);
-    const limit = Math.min(parseInt(searchParams.get("limit") || "30", 10), 100);
-    const offset = parseInt(searchParams.get("offset") || "0", 10);
+    const rawLimit = parseInt(searchParams.get("limit") || "30", 10);
+    const rawOffset = parseInt(searchParams.get("offset") || "0", 10);
+    const limit = Math.max(1, Math.min(Number.isFinite(rawLimit) ? rawLimit : 30, 100));
+    const offset = Math.max(0, Number.isFinite(rawOffset) ? rawOffset : 0);
     const dateFrom = searchParams.get("dateFrom");
     const dateTo = searchParams.get("dateTo");
 
@@ -19,9 +21,18 @@ export async function GET(req: NextRequest) {
     const whereClause: any = { userId: user.id };
     if (dateFrom || dateTo) {
       whereClause.transactionDate = {};
-      if (dateFrom) whereClause.transactionDate.gte = new Date(dateFrom);
+      if (dateFrom) {
+        const start = new Date(dateFrom);
+        if (isNaN(start.getTime())) {
+          return apiError("VALIDATION_ERROR", "Format dateFrom tidak valid", 400);
+        }
+        whereClause.transactionDate.gte = start;
+      }
       if (dateTo) {
         const end = new Date(dateTo);
+        if (isNaN(end.getTime())) {
+          return apiError("VALIDATION_ERROR", "Format dateTo tidak valid", 400);
+        }
         end.setHours(23, 59, 59, 999);
         whereClause.transactionDate.lte = end;
       }
@@ -92,19 +103,30 @@ export async function DELETE(req: NextRequest) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const group = await (prisma as any).transactionGroup.findUnique({
       where: { id: groupId },
-      include: { transactions: { select: { amount: true } } },
+      include: { transactions: { select: { amount: true, type: true } } },
     });
 
     if (!group || group.userId !== user.id) {
       return apiError("NOT_FOUND", "Grup transaksi tidak ditemukan", 404);
     }
 
+    // Hitung pengembalian aktual dari item tersisa (mencegah double-refund)
+    const refundAmount = Array.isArray(group.transactions)
+      ? group.transactions.reduce(
+          (sum: number, t: { amount: unknown; type: string }) =>
+            sum + (t.type === "EXPENSE" ? Number(t.amount) : -Number(t.amount)),
+          0
+        )
+      : Number(group.totalAmount);
+
     // Kembalikan saldo dompet sebelum menghapus
     await prisma.$transaction(async (tx) => {
-      await tx.wallet.update({
-        where: { id: group.walletId },
-        data: { balance: { increment: Number(group.totalAmount) } },
-      });
+      if (refundAmount !== 0) {
+        await tx.wallet.update({
+          where: { id: group.walletId },
+          data: { balance: { increment: refundAmount } },
+        });
+      }
       // Cascade delete via Prisma (transactions linked to group are deleted automatically)
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await (tx as any).transactionGroup.delete({ where: { id: groupId } });

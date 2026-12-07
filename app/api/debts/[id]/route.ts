@@ -52,9 +52,7 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
 
     if (parsed.data.remainingBalance !== undefined) {
       updateData.remainingBalance = parsed.data.remainingBalance;
-      if (parsed.data.remainingBalance <= 0) {
-        updateData.isPaidOff = true;
-      }
+      updateData.isPaidOff = parsed.data.remainingBalance <= 0;
     }
 
     if (parsed.data.isPaidOff !== undefined) {
